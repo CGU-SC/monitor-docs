@@ -68,6 +68,7 @@ Ordem: **FaseExterna → Siasg DW → Comprasnet**
 | `db_dwsiasg` | Restrita | Data Warehouse do Siasg (parou em abril/2024) |
 | `db_pncp` | Restrita | Portal Nacional de Contratações Públicas |
 | `db_cnpj` | Restrita | Base da Receita Federal: `CNPJ` (dados cadastrais), `NaturezaJuridica`, `TipoNaturezaJuridica` — usada para enriquecer dados do fornecedor (§17.3.4) |
+| `db_pncp_sigiloso` | Sigilosa (a confirmar) | Compras do PNCP ausentes da base pública. Não usada pelo Monitor (§9.3) |
 | `db_portal` | Restrita | Portal da Transparência |
 | `temp_CGUSC` | Trabalho | Views e tabelas de apoio do projeto (`compras.*`, `dbo.vw_jurisdicionadas_sc`, `dbo.porteEmpresa`) |
 
@@ -599,6 +600,79 @@ SELECT * FROM db_compras.ComprasGov_FaseExterna.item
 > **Resumo da diferença:**
 > - **Comprasnet:** Valores sigilosos em banco separado (`db_compras_sigiloso`)
 > - **FaseExterna:** Valores sigilosos no mesmo banco (`db_compras`)
+
+### 9.3 PNCP - Base Sigilosa (`db_pncp_sigiloso`)
+
+> **Diagnóstico de 30/11/2026.** O `db_pncp_sigiloso` foi criado no mesmo molde do `db_compras_sigiloso`. Hoje ele **não afeta o Monitor**: nenhuma das compras é de UASG jurisdicionada de SC. Mas a base fica **em observação** (pendência P11, §19.4): se aparecerem compras de SC, elas ficarão fora do painel, porque o Monitor só lê a `db_pncp`.
+
+**Estrutura:** duas tabelas, `dbo.compra` e `dbo.compraitem`, com 34 colunas cada. As colunas da `compra` têm os mesmos nomes e tipos da `db_pncp.dbo.compra` (a `compraitem` não foi comparada).
+
+**Medição (30/11/2026):**
+
+| Indicador | Resultado |
+|---|---|
+| Compras | 417 |
+| Compras com o mesmo `id` na `db_pncp.dbo.compra` | 0 |
+| Faixa de `id` | 24.517 a 11.731.022 (o maior `id` da `db_pncp.dbo.compra` é 11.731.524) |
+| Data de publicação no PNCP | 30/03/2022 a 22/10/2026 |
+| Última atualização | 22/10/2026 |
+| `unidadeorgaoid` encontrado na `db_pncp.dbo.unidadeorgao` | 417 (100%) |
+| Unidade jurisdicionada de SC (`vw_jurisdicionadas_sc`) | **0** |
+| Mesma chave natural (unidade, número, ano e modalidade) na `db_pncp.dbo.compra`, com outro `id` | 30 |
+| Itens com o mesmo `id` na `db_pncp.dbo.compraitem` | 0 |
+
+**Perfil das 417 compras:**
+
+| `modalidadeid` | Compras |
+|---|---|
+| 12 | 268 |
+| 6 | 66 |
+| 4 | 37 |
+| 11 | 28 |
+| 8 (Dispensa) | 12 |
+| 5 | 2 |
+| 7 | 2 |
+| 15 | 1 |
+| 16 | 1 |
+
+[Não verificado] Pelo domínio do PNCP, não conferido na tabela de modalidades da base: 12 = Credenciamento, 6 = Pregão eletrônico, 4 = Concorrência eletrônica, 11 = Pré-qualificação. Não há Inexigibilidade (9).
+
+Indicador de orçamento sigiloso (§16.3): 356 compras totalmente sigilosas (3), 18 parcialmente sigilosas (2) e 43 não sigilosas (1). Há 45 compras com `excluido = 't'`.
+
+**Interpretação:**
+
+- **A lógica é diferente da do Comprasnet (§9.1).** No Comprasnet, a compra fica na base pública com os valores zerados, e os valores reais ficam na base sigilosa. No PNCP, a compra inteira está ausente da base pública. [Inferência] Os ids estão na mesma faixa da `db_pncp`, mas nenhum coincide: as compras parecem ter sido retiradas da base pública ou nunca carregadas nela. Se um dia aparecerem compras de SC, o efeito no Monitor será **compra ausente**, e não valor subestimado; a correção seria unir as compras e os itens das duas bases, e não substituir valores.
+- **30 compras** têm a mesma chave natural na base pública, com outro `id`. [Inferência] Podem ser republicações. Não foram investigadas, porque nenhuma é de SC.
+- **43 compras não sigilosas** (indicador 1) estão na base sigilosa. O motivo é desconhecido.
+
+**Ressalvas:**
+
+- O resultado depende da lista de UASGs jurisdicionadas. Repetir a verificação sempre que a fonte da `vw_jurisdicionadas_sc` mudar.
+- [Inferência] 417 compras no país inteiro, de 2022 a 2026, é pouco: a base pode ser um recorte ou ainda estar em carga.
+- O acompanhamento e o que fazer se aparecerem compras de SC estão na pendência P11 (§19.4).
+
+**Consulta de verificação periódica:**
+
+```sql
+-- Esperado hoje: unidade_sc_jurisdicionada = 0 e id_existe_no_db_pncp = 0.
+-- unidade_sc_jurisdicionada > 0: há compras de SC só na base sigilosa; avaliar a inclusão
+--   na vw_disp_inex_pncp_sc (modalidades 8 e 9) e o efeito nas demais modalidades.
+-- id_existe_no_db_pncp > 0: a regra mudou (compras replicadas nas duas bases); revisar.
+SELECT
+    COUNT(*)               AS total,
+    COUNT(p.id)            AS id_existe_no_db_pncp,
+    COUNT(j.UASG)          AS unidade_sc_jurisdicionada,
+    MAX(s.dataatualizacao) AS atualizacao_max
+FROM db_pncp_sigiloso.dbo.compra AS s
+LEFT JOIN db_pncp.dbo.compra AS p
+    ON p.id = s.id
+LEFT JOIN db_pncp.dbo.unidadeorgao AS uo
+    ON uo.id = s.unidadeorgaoid
+LEFT JOIN (SELECT DISTINCT UASG FROM temp_CGUSC.dbo.vw_jurisdicionadas_sc) AS j
+    ON j.UASG = TRY_CAST(uo.codigounidade AS INT);
+```
+
+**Última verificação:** 30/11/2026. Resultado: 417 compras, nenhuma com `id` da base pública e nenhuma de SC.
 
 ---
 
@@ -2531,6 +2605,8 @@ ORDER BY v.objeto;
 | 13/10/2026 | 2.0.12 | Documentação: novo §16.1.1, com os motivos para o PNCP ser usado apenas em Dispensas e Inexigibilidades (qualidade dos dados enviados por órgãos e plataformas integradas; formato do `Cod_licitacao`). O uso para as demais modalidades fica para atualização futura |
 | 14/10/2026 | 2.0.12 | Nova pendência P10: atualização da nomenclatura (FaseExterna → ComprasGov; eAud → eCGU) |
 | 16/10/2026 | 2.0.12 | Documentação: o documento passa a se chamar **Caderno Técnico** (arquivo `CADERNO_TECNICO.md`, antes `REGRAS_DE_NEGOCIO.md`), porque reúne mais do que regras de negócio: fontes, arquitetura, camada SQL, qualidade de dados, homologação e histórico |
+| 30/11/2026 | 2.0.12 | Diagnóstico do `db_pncp_sigiloso`: 417 compras, nenhuma de UASG jurisdicionada de SC e nenhuma com o mesmo `id` da base pública. Ao contrário do Comprasnet, a base sigilosa guarda compras inteiras ausentes da base pública, e não valores zerados. Não afeta o Monitor hoje; consulta de verificação periódica no novo §9.3 |
+| 30/11/2026 | 2.0.12 | Nova pendência P11: manter a `db_pncp_sigiloso` em observação, porque compras de SC que apareçam só nela ficariam fora do painel |
 
 ### 19.4 Pendências Abertas
 
@@ -2547,6 +2623,7 @@ Resumo em tabela; o contexto e a forma de verificar cada item estão no detalham
 | Colisão de `Cod_licitacao` no PNCP (consolidação nacional) | O `Cod_licitacao` do PNCP troca por `0` o `numerocompra` não numérico, e duas compras da mesma UASG, modalidade e ano podem receber o mesmo código. Não ocorre em SC (medição de 13/10/2026), mas deve ser tratada antes da consolidação nacional (P8) |
 | Catálogo de materiais e serviços (P9) | O `codconjmat` do Comprasnet é código de PDM, e não de item, mas sai na mesma coluna `codigo_item_catalogo` que contém códigos de item nas outras fontes. O `codserv` dos serviços existe e é compatível com o catálogo do Siasg DW, mas não é exposto na view. A classe dos serviços é inválida (-7) em cerca de 40% dos itens, no próprio catálogo (§17.4.6) |
 | Nomenclatura das fontes (P10) | Substituir "FaseExterna" por "ComprasGov" e "eAud" por "eCGU" em todo o projeto. Antes, separar o que é texto do projeto (renomeável) do que é nome de objeto das bases de origem (não renomeável) |
+| Base sigilosa do PNCP (P11) | O Monitor não lê a `db_pncp_sigiloso`, que guarda compras inteiras ausentes da base pública. Hoje nenhuma é de SC (30/11/2026), mas, se aparecerem, ficarão fora do painel. Rodar periodicamente a consulta de verificação do §9.3 |
 
 #### Detalhamento das pendências abertas (situação em 05/10/2026)
 
@@ -2644,3 +2721,17 @@ WHERE c.excluido = 'f'
   - Trocar o valor `'FASEEXTERNA'` afeta filtros, medidas DAX e segmentações do Power BI que dependam dele.
   - A substituição não pode ser automática: "ComprasGov" já aparece no documento em outros contextos (§2.1 e link do ComprasGov no §16.7), e o documento hoje escreve "e-CGU", com hífen.
 - **Em aberto:** definir o escopo: só o documento, ou também objetos SQL, valores de dados e o painel.
+
+##### P11. Manter em observação a base sigilosa do PNCP (`db_pncp_sigiloso`)
+
+- **Origem (30/11/2026):** diagnóstico do §9.3. Ao contrário do Comprasnet (§9.1), a base sigilosa do PNCP guarda compras inteiras que não estão na `db_pncp`, e não valores zerados de compras que estão lá.
+- **Situação:** o Monitor não usa a base, porque hoje ela não tem compras de UASG jurisdicionada de SC (0 de 417). Mas pode passar a usar: o Monitor só lê a `db_pncp`, então uma compra de SC que apareça só na base sigilosa ficará **fora do painel, sem nenhum aviso**.
+- **Como acompanhar:** rodar a consulta de verificação do §9.3 periodicamente e sempre que a fonte da `vw_jurisdicionadas_sc` mudar. Registrar a data e o resultado em "Última verificação", no §9.3.
+- **Se aparecerem compras de SC:**
+  1. Ver as modalidades. Dispensas e Inexigibilidades (8 e 9) são as que o Monitor busca no PNCP, pela `vw_disp_inex_pncp_sc`. Nas demais, o PNCP não é usado (§16.1.1): verificar se a compra está em outra fonte.
+  2. Unir as compras e os itens das duas bases, e não substituir valores, como se faz no Comprasnet.
+  3. Verificar se a compra tem a mesma chave natural de outra da base pública, com outro `id` (30 casos no país em 30/11/2026), para não contá-la duas vezes.
+  4. Verificar como a censura de valores sigilosos do painel se aplica a essas compras, a partir do indicador de orçamento sigiloso (§16.3).
+  5. Confirmar o tipo de acesso da base, que está como "a confirmar" na tabela de bases.
+  6. Homologar a alteração como no §17.7.2.
+- **Em aberto:** definir a periodicidade da verificação e quem a executa.

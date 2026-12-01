@@ -250,6 +250,11 @@
       <span class="callout-icon">⚠️</span>
       <div><strong>Campo <code>numerocompra</code> despadronizado:</strong> Pode conter valores como <code>"060301/2024"</code> ou <code>"DL 1"</code>. Sem impacto prático — o PNCP só é usado para registros inexistentes nas fontes anteriores, sem necessidade de JOIN por esse campo.</div>
     </div>
+
+    <div class="callout callout-warn">
+      <span class="callout-icon">⚠️</span>
+      <div><strong>Base sigilosa <code>db_pncp_sigiloso</code> (§9.3) — em observação:</strong> Ao contrário do Comprasnet, onde a compra fica na base pública com os valores zerados, aqui a base sigilosa guarda <strong>compras inteiras</strong> que não estão na <code>db_pncp</code>. O Monitor lê apenas a <code>db_pncp</code>: uma compra de SC que esteja só na base sigilosa não aparece no painel. Na verificação de 30/11/2026 eram 417 compras no país, nenhuma de UASG jurisdicionada de SC. A verificação é repetida periodicamente e sempre que a lista de UASGs jurisdicionadas muda.</div>
+    </div>
   </div>
 
   <div class="section">
